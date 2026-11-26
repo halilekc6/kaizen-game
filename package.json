@@ -1,0 +1,25 @@
+{
+  "name": "kaizen-game",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "python3 tests/e2e/run_all.py"
+  },
+  "devDependencies": {
+    "@types/three": "0.128.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
+    "mqtt": "5.16.1",
+    "three": "0.128.0"
+  }
+}

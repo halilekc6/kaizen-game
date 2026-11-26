@@ -1,0 +1,20 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`region "dal" generation > is deterministic (seeded) with the known layout 1`] = `
+{
+  "anvil": 1,
+  "bld": 18,
+  "copper": 13,
+  "edge": 456,
+  "fire": 1,
+  "fishS": 3,
+  "fishT": 3,
+  "furnace": 1,
+  "gate": 2,
+  "iron": 10,
+  "npc": 3,
+  "oak": 43,
+  "tree": 97,
+  "wall": 52,
+}
+`;

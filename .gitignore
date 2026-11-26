@@ -1,0 +1,5 @@
+node_modules/
+dist/
+tests/shots/
+tests/e2e/__pycache__/
+*.log
