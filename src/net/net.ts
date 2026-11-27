@@ -7,7 +7,9 @@ import { CLASSES, STYLES, TIERS, WORLD } from '../registry';
 import type { RemotePlayer, View } from '../types';
 import type { Transport, TransportEvent } from './transport';
 import { MqttTransport } from './mqtt';
-import { SupabaseTransport } from './supabase';
+import { SupabaseTransport, HybridTransport } from './supabase';
+import { getSupabase } from '../backend/client';
+import { session } from '../backend/session';
 import { encodePresence, decodePresence, flat, maxSeq, type PeerState, type Limits } from './protocol';
 import { config } from '../config';
 import { style, maxHP, makeShot, applyDamage, killFx, creditKill, hitAge, nearestPlayer, spawnEShot } from '../entities';
@@ -57,7 +59,7 @@ export const net = {
 
 const toolList = () => [''].concat(Object.keys(TOOLS), ['craft']);
 const limits = (): Limits => ({ classes: CLASSES.order.length, styles: STYLES.order.length, tiers: TIERS.length, tools: toolList().length, homeRegion: WORLD.home });
-const myName = () => { const el = document.getElementById('lbName') as HTMLInputElement | null; return (el && el.value || '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 16); };
+const myName = () => { if (session.characterName) return session.characterName; const el = document.getElementById('lbName') as HTMLInputElement | null; return (el && el.value || '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 16); };
 
 function readPeers(dt: number) {
   const seen = new Set<string>(), here = game.R.id, W = game.R.w * T, H = game.R.h * T, L = limits();
@@ -177,7 +179,9 @@ function statusFor(ev: TransportEvent): string | null {
 }
 /** Pick the transport (config) and wire the lobby box. */
 export function initNet(t?: Transport) {
-  net.transport = t || (config.transport === 'supabase' && config.supabaseUrl ? new SupabaseTransport(config.supabaseUrl, config.supabaseAnonKey) : new MqttTransport());
+  // Supabase rooms when logged in (or always with VITE_NET_TRANSPORT=supabase), MQTT otherwise.
+  const cloudOk = !!config.supabaseUrl && !!config.supabaseAnonKey && !/REPLACE/.test(config.supabaseAnonKey);
+  net.transport = t || (cloudOk ? new HybridTransport(new SupabaseTransport(getSupabase), new MqttTransport(), () => config.transport === 'supabase' || !!session.user) : new MqttTransport());
   net.transport.onEvent(ev => { const s = statusFor(ev); if (s) setStatus(s); });
   const nm = document.getElementById('lbName') as HTMLInputElement;
   const storeName = () => { try { localStorage.setItem('kaizen_name', myName()); } catch (e) { /* private mode */ } };

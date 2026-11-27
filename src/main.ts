@@ -17,6 +17,7 @@ import { net, initNet } from './net/net';
 import { ui, initUI } from './ui/ui';
 import { newState, loadGame, save, resetAutosave } from './save/save';
 import * as api from './api';
+import { initAccount, useGuest } from './ui/account';
 
 let saved: SaveState | null = null;
 
@@ -52,9 +53,9 @@ function update(dt: number) {
   if (!r3.ok) { /* no WebGL: static message only */ }
   else if (st === 'title') {
     if (ui.hasSave) {
-      if (pressed.Enter || (mouse.clicked && inRect(ui.titleBtn(0)))) { if (continueGame()) sfx(520, 0.1); else ui.hasSave = false; }
-      else if (mouse.clicked && inRect(ui.titleBtn(1))) { setState('class'); sfx(520, 0.1); }
-    } else if (pressed.Enter || (mouse.clicked && inRect(ui.titleBtn(0)))) { setState('class'); sfx(520, 0.1); }
+      if (pressed.Enter || (mouse.clicked && inRect(ui.titleBtn(0)))) { useGuest(); if (continueGame()) sfx(520, 0.1); else ui.hasSave = false; }
+      else if (mouse.clicked && inRect(ui.titleBtn(1))) { useGuest(); setState('class'); sfx(520, 0.1); }
+    } else if (pressed.Enter || (mouse.clicked && inRect(ui.titleBtn(0)))) { useGuest(); setState('class'); sfx(520, 0.1); }
   } else if (st === 'class') {
     let i = -1;
     for (let j = 0; j < CLASSES.order.length && j < 9; j++) if (pressed['Digit' + (j + 1)] || pressed['Numpad' + (j + 1)]) i = j;
@@ -94,6 +95,7 @@ async function boot() {
   enterRegion(WORLD.title);
   saved = await loadGame(); ui.hasSave = !!saved;
   window.addEventListener('beforeunload', () => { if (game.state === 'play') save(); });
+  void initAccount({ begin: S => { game.S = S; begin(); }, newGame });
   resize(); window.addEventListener('resize', resize);
   requestAnimationFrame(frame);
 }

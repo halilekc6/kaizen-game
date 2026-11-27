@@ -5,7 +5,7 @@ export interface User { id: string; email?: string; name?: string }
 export interface AuthService {
   getUser(): Promise<User | null>;
   /** Passwordless e-mail sign-in (magic link / OTP). */
-  signInWithEmail(email: string): Promise<{ ok: boolean; error?: string }>;
+  signInWithEmail(email: string, displayName?: string): Promise<{ ok: boolean; error?: string }>;
   signOut(): Promise<void>;
   /** Subscribe to sign-in/out; returns an unsubscribe function. */
   onChange(cb: (user: User | null) => void): () => void;

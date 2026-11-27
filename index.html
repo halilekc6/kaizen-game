@@ -19,6 +19,15 @@ body{display:flex;align-items:center;justify-content:center}
 #lobby button{flex:1;margin:.25em 0;padding:.45em .4em;background:#2e2a3d;border:1px solid #c9a54a;color:#fff;font:inherit;cursor:pointer}
 #lobby button:hover{background:#3d3550}
 #lobby #lbStat{margin-top:.35em;color:#8fe3ff;min-height:1.2em}
+#acc{position:absolute;right:1.5%;bottom:2.5%;width:30%;background:rgba(12,11,17,.86);border:1px solid #c9a54a;padding:1.1% 1.3%;font:500 clamp(10px,1.3vw,14px) Rubik,Arial,sans-serif;color:#efe8d8;box-sizing:border-box;display:none}
+#acc b{font-family:Cinzel,Georgia,serif;color:#f2d27c}
+#acc input{width:100%;box-sizing:border-box;margin:.3em 0;padding:.4em .5em;background:#100e15;border:1px solid #4a4459;color:#fff;font:inherit}
+#acc .row,#acc .slot{display:flex;gap:.4em;align-items:center}
+#acc .slot{margin:.2em 0}#acc .slot.new{flex-direction:column;align-items:stretch}
+#acc .slot>span,#acc .who>span{flex:1}#acc small,#acc .sub{color:#a9a3b8}
+#acc button{margin:.2em 0;padding:.35em .5em;background:#2e2a3d;border:1px solid #c9a54a;color:#fff;font:inherit;cursor:pointer}
+#acc .row button{flex:1}#acc button:hover{background:#3d3550}#acc button:disabled{opacity:.5;cursor:wait}
+#acc #accMsg{color:#8fe3ff;min-height:1em}
 </style>
 </head>
 <body>
@@ -27,7 +36,8 @@ body{display:flex;align-items:center;justify-content:center}
 <input id="lbName" maxlength="16" placeholder="Uw naam">
 <div class="row"><button id="lbHost">Maak een code</button></div>
 <div class="row"><input id="lbCode" maxlength="4" placeholder="Code van uw vriend"><button id="lbJoin">Meedoen</button></div>
-<div id="lbStat"></div></div></div>
+<div id="lbStat"></div></div>
+<div id="acc"></div></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

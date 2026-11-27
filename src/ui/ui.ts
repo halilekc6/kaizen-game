@@ -399,6 +399,7 @@ ui.reset = function () { ui.dlg = null; ui.win = null; ui.banner = null; ui.lvlB
 ui.draw = function () {
   const lb = document.getElementById('lobby')!, want = game.state === 'title' && r3.ok ? 'block' : 'none';
   if (lb.style.display !== want) lb.style.display = want;
+  const ac = document.getElementById('acc'); if (ac && ac.style.display !== want) ac.style.display = want;
   g.setTransform(ui.scale, 0, 0, ui.scale, 0, 0); g.clearRect(0, 0, W, H); g.globalAlpha = 1;
   if (!r3.ok) {
     g.fillStyle = '#0f0d15'; g.fillRect(0, 0, W, H);
