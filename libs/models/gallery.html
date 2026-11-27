@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8"><title>KMODELS gallery</title>
+<style>html,body{margin:0;background:#1d2230;overflow:hidden;font:11px monospace;color:#fff}#l div{position:absolute;transform:translate(-50%,0);white-space:nowrap;text-shadow:0 0 3px #000}#ui{position:fixed;top:4px;left:4px;z-index:2}</style>
+<div id="ui"></div><div id="l"></div>
+<script src="./three.min.js"></script><script src="./models.js"></script>
+<script>
+const K = window.KMODELS, q = new URLSearchParams(location.search);
+const cats = (q.get('cat') || 'humanoid,creature').split(','), only = q.get('only') ? q.get('only').split(',') : null, stt = q.get('state') || 'idle';
+const cols = +(q.get('cols') || 8), sp = +(q.get('sp') || 5), tiltDeg = +(q.get('tilt') || 55), zoom = +(q.get('zoom') || 1);
+window.__errors = [];
+window.addEventListener('error', e => window.__errors.push(String(e.message)));
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); r.shadowMap.enabled = true; r.outputEncoding = THREE.sRGBEncoding; document.body.appendChild(r.domElement);
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0x2a3040).convertSRGBToLinear();
+sc.add(new THREE.HemisphereLight(0xcfe0ff, 0x4a4030, 0.9));
+const sun = new THREE.DirectionalLight(0xfff0d8, 1.1); sun.position.set(-8, 14, 8); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); const sc2 = sun.shadow.camera; sc2.left = -40; sc2.right = 40; sc2.top = 40; sc2.bottom = -40; sc2.far = 80; sc.add(sun);
+const spec = q.get('spec') ? JSON.parse(q.get('spec')) : null;
+const names = spec ? spec.map(x => x[0]) : K.list().filter(n => only ? only.includes(n) : cats.includes(K.meta(n).cat));
+const gnd = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: new THREE.Color(0x56704a).convertSRGBToLinear() })); gnd.rotation.x = -Math.PI / 2; gnd.receiveShadow = true; sc.add(gnd);
+const items = [], L = document.getElementById('l'); let total = 0;
+names.forEach((n, i) => {
+  const cx = (i % cols) * sp, cz = Math.floor(i / cols) * sp;
+  const opts = Object.assign({ light: false }, spec ? spec[i][1] : {}); const m = K.make(n, opts); m.root.position.set(cx, 0, cz); sc.add(m.root);
+  const d = document.createElement('div'); d.textContent = spec && spec[i][1] ? n + ' ' + (spec[i][2] || '') : n; L.appendChild(d);
+  items.push({ m, d, cx, cz, n }); total += m.stats().meshes;
+  const mt = m.stats().meshes; if (mt > 40) window.__errors.push('meshes>40: ' + n + ' ' + mt);
+});
+document.getElementById('ui').textContent = names.length + ' models | ' + stt;
+const rows = Math.ceil(names.length / cols), W = (cols - 1) * sp, H = (rows - 1) * sp;
+const cam = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 1, 500), tilt = tiltDeg * Math.PI / 180;
+const dist = Math.max(W / (2 * Math.tan(15 * Math.PI / 180) * (innerWidth / innerHeight)), H / (2 * Math.tan(15 * Math.PI / 180) * Math.cos(tilt) * 0.9)) * 0.55 / zoom + 14;
+const tx = W / 2 + +(q.get('ox') || 0), tz = H / 2 + +(q.get('oz') || 0);
+cam.position.set(tx, Math.sin(tilt) * dist, tz + Math.cos(tilt) * dist); cam.lookAt(tx, 0.8, tz);
+let t = 0; const clk = new THREE.Clock();
+function stateFor(s, i, t) {
+  const o = { speed: 0 };
+  if (s === 'move') o.speed = 5; if (s === 'attack') o.attacking = true; if (s === 'hurt') o.hurtFlash = 1; if (s === 'dead') o.dead = true;
+  if (s === 'open') { o.open = true; o.on = true; o.down = true; o.lit = true; o.night = true; o.depleted = false; }
+  if (s === 'closed') { o.open = false; o.on = false; o.down = false; o.lit = false; }
+  o.phase = +(q.get('phase') || 1); o.split = +(q.get('split') || 0); if (q.get('telegraph')) o.telegraph = +q.get('telegraph');
+  if (q.get('night')) o.night = true; if (q.get('depleted')) o.depleted = true;
+  return o;
+}
+function frame() {
+  const dt = Math.min(clk.getDelta(), 0.05); t += dt;
+  items.forEach((it, i) => it.m.update(dt, Object.assign(stateFor(stt, i, t), { t })));
+  r.render(sc, cam);
+  items.forEach(it => { const v = new THREE.Vector3(it.cx, 0, it.cz + 1.2).project(cam); it.d.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; it.d.style.top = (-v.y * 0.5 + 0.5) * innerHeight + 'px'; });
+  window.__frames = (window.__frames || 0) + 1;
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
