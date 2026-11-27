@@ -1,0 +1,20 @@
+/* Engine systems (loaded by main.ts after the base data and AI, before models and content). */
+import './hooks';
+import './cond';
+import './sync';
+import './items';
+import './clock';
+import './schedule';
+import './dungeon';
+import './light';
+import './tide';
+import './freeze';
+import './visual';
+import './boss';
+import './spells';
+import './skillsx';
+import './shopui';
+import './story';
+import './hook';
+import './beams';
+import './revive';

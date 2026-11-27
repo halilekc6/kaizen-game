@@ -9,13 +9,16 @@ import { ITEMS, ICONS, SKILLS, STATIONS, SHOPS, NPCS, OBJECTS, TABS, CLASSES, ST
 import type { DialogLine, DialogChoice, TabArea, ItemDef } from '../types';
 import { lvl, XPT, canCraft, startCraft } from '../skills';
 import { cls, style, tier, maxHP, eat, enemyTop } from '../entities';
-import { activeQuests, qDone, objProg, questMark, qState, questList, setFlag } from '../quests';
+import { activeQuests, qDone, objProg, questMark, qState, questList, setFlag, objOn, turninNpc } from '../quests';
 import { econ, sellPrice } from '../econ/economy';
 import { net } from '../net/net';
 import { r3 } from '../render/render3d';
+import { mods } from '../sys/hooks';
+import { cond } from '../sys/cond';
 
 export interface ListRow { label: string; labelColor?: string; right?: string; rightColor?: string; sub?: { text: string; color?: string }[]; ok?: boolean; busy?: boolean; progress?: number; [k: string]: any }
-export interface ListSpec { kind?: string; title: string; rows: ListRow[] | (() => ListRow[]); onPick(row: ListRow, index: number): void; footer?: string; onClose?(): void; [k: string]: any }
+export interface ListSpec { kind?: string; title: string; rows: ListRow[] | (() => ListRow[]); onPick(row: ListRow, index: number): void; footer?: string; onClose?(): void;
+  /** custom window: own drawing / input (return true when E was consumed). rows/onPick may then be dummies. */ draw?(g: CanvasRenderingContext2D): void; update?(click: boolean): boolean; [k: string]: any }
 interface Dlg { name: string; lines: DialogLine[]; i: number; onEnd: (() => void) | null; onCancel: (() => void) | null }
 
 let g: CanvasRenderingContext2D = null as unknown as CanvasRenderingContext2D;
@@ -25,7 +28,10 @@ const PX = VW + 8, TABY = 142, CY = 172, PW = 184, PER_PAGE = 6, BAG = 28;
 export const ui = {
   dlg: null as Dlg | null, win: null as (ListSpec & { page: number }) | null, tab: 'tas', banner: null as null | { s: string; t: number },
   lvlBanner: null as null | { s: string; t: number }, logs: [] as { s: string; t: number }[], zone: '', tip: '', hasSave: false, scale: 1,
-  PX, CY, PW, txt, box, drawIcon
+  PX, CY, PW, txt, box, drawIcon,
+  /** Live NPC position in px (schedules override this); null = not visible here. */
+  npcPos: (id: string): { x: number; y: number } | null => { const n = NPCS.get(id); return { x: (n.x + 0.5) * T, y: (n.y + 0.5) * T }; },
+  /** Overlay context for custom drawing. */ ctx: () => g
 } as any;
 
 /** Short message in the bottom-left log (max 4, fades after 7 s). */
@@ -63,7 +69,9 @@ function pageRows(w: ListSpec & { page: number }) { const all = winRows(w), page
 const rowRect = (i: number) => ({ x: 110, y: 150 + i * 58, w: 540, h: 52 });
 /** Per-frame input for the open window. Returns true when it consumed E (closed). */
 ui.updWindow = function (click: boolean): boolean {
-  const w = ui.win, pr = pageRows(w);
+  const w = ui.win;
+  if (w.update) return w.update(click);
+  const pr = pageRows(w);
   for (let i = 0; i < pr.rows.length; i++) {
     if (pressed['Digit' + (i + 1)] || pressed['Numpad' + (i + 1)] || (click && inRect(rowRect(i)))) { w.onPick(pr.rows[i], w.page * PER_PAGE + i); if (ui.win !== w) return false; }
   }
@@ -72,7 +80,8 @@ ui.updWindow = function (click: boolean): boolean {
   return false;
 };
 function drawWindow() {
-  const w = ui.win, pr = pageRows(w), n = pr.rows.length;
+  const w = ui.win; if (w.draw) { w.draw(g); return; }
+  const pr = pageRows(w), n = pr.rows.length;
   box(96, 96, 568, 82 + n * 58, 'rgba(12,11,17,.94)', '#c9a54a');
   txt(w.title, VW / 2, 122, 16, '#f2d27c');
   pr.rows.forEach((row, i) => {
@@ -139,7 +148,7 @@ ui.openBank = function () {
 // ---------- dialogue ----------
 const lineText = (l: DialogLine) => typeof l === 'string' ? l : l.text;
 function dlgLayout() {
-  const d = ui.dlg, line = d.lines[d.i], ch = (line && line.choices) || [];
+  const d = ui.dlg, line = d.lines[d.i], ch = ((line && line.choices) || []).filter((c: DialogChoice) => !c.if || cond(c.if));
   const h = 122 + ch.length * 22, y0 = H - 16 - h;
   return { line, ch, h, y0, rect: (j: number) => ({ x: 36, y: y0 + 96 + j * 22, w: VW - 72, h: 20 }) };
 }
@@ -149,12 +158,13 @@ function dlgAdvance() {
 }
 function dlgChoose(c: DialogChoice) {
   const d = ui.dlg;
+  if (c.req && !cond(c.req)) { sfx(120, 0.1, 'square', 0.03); return; }
   sfx(520, 0.05, 'square', 0.03);
   if (c.flags) for (const f in c.flags) setFlag(f, c.flags[f]);
   if (c.fn) c.fn(c);
   emit('dialog:choice', c);
   if (c.decline) { ui.dlg = null; if (d.onCancel) d.onCancel(); return; }
-  if (c.then) d.lines.splice(d.i + 1, 0, ...c.then);
+  if (c.then) d.lines.splice(d.i + 1, 0, ...c.then.filter(l => typeof l === 'string' || !l.if || cond(l.if)));
   dlgAdvance();
 }
 ui.updDialog = function () {
@@ -168,7 +178,7 @@ function drawDialog() {
   box(20, L.y0, VW - 40, L.h, 'rgba(12,11,17,.92)', '#c9a54a');
   txt((L.line && L.line.speaker) || d.name, 40, L.y0 + 22, 14, '#f2d27c', 'left');
   wrapText(lineText(L.line), 82).forEach((l: string, j: number) => txt(l, 40, L.y0 + 50 + j * 19, 8, '#fff', 'left'));
-  L.ch.forEach((c: DialogChoice, j: number) => { const r = L.rect(j), hv = inRect(r); if (hv) box(r.x, r.y, r.w, r.h, 'rgba(46,42,61,.9)'); txt('[' + (j + 1) + ']  ' + c.text, r.x + 6, r.y + 10, 8, hv ? '#ffe08a' : '#f2c94c', 'left'); });
+  L.ch.forEach((c: DialogChoice, j: number) => { const r = L.rect(j), hv = inRect(r), ok = !c.req || cond(c.req); if (hv && ok) box(r.x, r.y, r.w, r.h, 'rgba(46,42,61,.9)'); txt('[' + (j + 1) + ']  ' + c.text + (ok ? '' : '  (' + (c.reqText || 'nog niet mogelijk') + ')'), r.x + 6, r.y + 10, 8, !ok ? '#6f6883' : hv ? '#ffe08a' : '#f2c94c', 'left'); });
   if (!L.ch.length && Math.floor(game.time * 2) % 2 === 0) txt('[E] verder', VW - 40, H - 30, 7, '#a9a3c0', 'right');
 }
 
@@ -196,7 +206,7 @@ defTab({
     const ids = invIds();
     for (let i = 0; i < ids.length && i < BAG; i++) {
       const x = a.x + (i % 4) * 46, y = a.y + Math.floor(i / 4) * 33;
-      if (mx >= x && mx < x + 42 && my >= y && my < y + 31) { if (ITEMS.get(ids[i]).heal) eat(ids[i]); return; }
+      if (mx >= x && mx < x + 42 && my >= y && my < y + 31) { if (ui.bagClick && ui.bagClick(ids[i])) return; if (ITEMS.get(ids[i]).heal) eat(ids[i]); else if (ui.useItem) ui.useItem(ids[i]); return; }
     }
   }
 });
@@ -204,11 +214,13 @@ defTab({
   id: 'skills', name: 'SKILLS', order: 20,
   draw(a: TabArea) {
     const S = game.S;
+    const rh = Math.min(37, Math.floor((a.h - 8) / Math.max(1, SKILLS.order.length)));
     SKILLS.order.forEach((sid: string, i: number) => {
-      const y = a.y + i * 37, L = lvl(sid), x0 = XPT[L], x1 = XPT[L + 1] || x0 + 1, xp = S.xp[sid] || 0, fav = cls().fav === sid;
+      const y = a.y + i * rh, L = lvl(sid), x0 = XPT[L], x1 = XPT[L + 1] || x0 + 1, xp = S.xp[sid] || 0, fav = cls().fav === sid;
       txt(SKILLS.get(sid).name + (fav ? ' *' : ''), a.x, y + 7, 7, fav ? '#ffe08a' : '#fff', 'left'); txt('lv ' + L, a.x + PW, y + 7, 7, '#f2c94c', 'right');
       g.fillStyle = '#0b0a10'; g.fillRect(a.x, y + 17, PW, 7); g.fillStyle = '#5fb4ff'; g.fillRect(a.x, y + 17, PW * clamp((xp - x0) / (x1 - x0), 0, 1), 7);
-      txt((xp - x0) + ' / ' + (x1 - x0) + ' xp', a.x + 92, y + 31, 5, '#77718c');
+      if (rh >= 34) txt((xp - x0) + ' / ' + (x1 - x0) + ' xp', a.x + 92, y + 31, 5, '#77718c');
+      else if (mouse.x >= a.x && mouse.x < a.x + PW && mouse.y >= y && mouse.y < y + rh) ui.tip = (xp - x0) + ' / ' + (x1 - x0) + ' xp' + (ui.skillTip ? ui.skillTip(sid) : '');
     });
   }
 });
@@ -220,8 +232,8 @@ defTab({
     if (!aq.length) { wrapText(workMark() ? workHint() + ' voor u. Zoek het uitroepteken.' : 'Geen open quests.', 28).forEach(l => { txt(l, a.x, y, 7, '#a9a3c0', 'left'); y += 15; }); y += 8; }
     for (const q of aq) {
       txt(q.name, a.x, y, 8, '#f2c94c', 'left'); y += 17;
-      if (qDone(q)) wrapText('Ga terug naar ' + NPCS.get(q.giver).name + '.', 28).forEach(l => { txt(l, a.x, y, 7, '#6fe07a', 'left'); y += 14; });
-      else for (const o of q.obj) wrapText(o.l + ' ' + objProg(q, o) + '/' + o.n, 28).forEach(l => { txt(l, a.x, y, 7, '#fff', 'left'); y += 14; });
+      if (qDone(q)) wrapText('Ga terug naar ' + NPCS.get(turninNpc(q)).name + '.', 28).forEach(l => { txt(l, a.x, y, 7, '#6fe07a', 'left'); y += 14; });
+      else for (const o of q.obj.filter(objOn)) wrapText(o.l + ' ' + objProg(q, o) + '/' + o.n + (ui.objSuffix ? ui.objSuffix(q, o) : ''), 28).forEach(l => { txt(l, a.x, y, 7, '#fff', 'left'); y += 14; });
       y += 10;
     }
     const all = questList(), done = all.filter(q => qState(q.id) === 'done').length;
@@ -260,12 +272,13 @@ function drawWorldOverlay() {
     else if (dist(e, P) < 330) txt(e.def.name + ' (lv ' + e.def.lvl + ')', p.x, p.y, 7, e.def.lvl > lvl(style().skill) + 4 ? '#ff9a8a' : '#e8e4f4');
   }
   for (const id of npcsHere()) {
-    const n = NPCS.get(id), nx = (n.x + 0.5) * T, ny = (n.y + 0.5) * T;
+    const n = NPCS.get(id), np = ui.npcPos(id); if (!np) continue; const nx = np.x, ny = np.y;
     if (Math.hypot(nx - P.x, ny - P.y) > 620) continue;
     const p = proj(nx, ny, 2.45); if (!p) continue;
     txt(n.name, p.x, p.y, 7, '#fff');
     const m = questMark(id); if (m) txt(m, p.x, p.y - 22 + Math.sin(game.time * 5) * 3, 20, m === '?' ? '#6fe07a' : '#f2c94c');
   }
+  for (const f of mods.overlay) f(g);
   for (const f of game.floats) { const p = proj(f.x, f.y, f.h); if (!p) continue; g.globalAlpha = Math.min(1, f.t * 2); txt(f.s, p.x, p.y, 8, f.c); }
   g.globalAlpha = 1;
   if (P.action && game.state === 'play') {
@@ -296,8 +309,8 @@ function drawHUD() {
   if (aq.length) {
     const q = aq[0]; let y = 20;
     txt(q.name, VW - 14, y, 8, '#f2c94c', 'right'); y += 17;
-    if (qDone(q)) txt('Terug naar ' + NPCS.get(q.giver).name, VW - 14, y, 7, '#6fe07a', 'right');
-    else for (const o of q.obj) { txt(o.l + ' ' + objProg(q, o) + '/' + o.n, VW - 14, y, 7, '#fff', 'right'); y += 15; }
+    if (qDone(q)) txt('Terug naar ' + NPCS.get(turninNpc(q)).name, VW - 14, y, 7, '#6fe07a', 'right');
+    else for (const o of q.obj.filter(objOn)) { txt(o.l + ' ' + objProg(q, o) + '/' + o.n + (ui.objSuffix ? ui.objSuffix(q, o) : ''), VW - 14, y, 7, '#fff', 'right'); y += 15; }
   } else if (workMark()) txt(workHint() + ' (!)', VW - 14, 20, 7, '#f2c94c', 'right');
   const near = game.near;
   if (near && !ui.dlg && !ui.win && !P.action) {
@@ -306,7 +319,9 @@ function drawHUD() {
     g.font = font(8); const w = g.measureText(pr[0]).width + 30; box(VW / 2 - w / 2, H - 96, w, 28, 'rgba(10,9,14,.78)', 'rgba(255,255,255,.2)'); txt(pr[0], VW / 2, H - 82, 8, pr[1]);
   }
   const b = game.enemies.find(e => e.def.boss && !e.dead && e.mode === 'chase');
-  if (b) { g.fillStyle = 'rgba(10,9,14,.8)'; g.fillRect(VW / 2 - 200, 62, 400, 12); g.fillStyle = '#d64545'; g.fillRect(VW / 2 - 198, 64, 396 * Math.max(0, b.hp) / b.max, 8); txt(b.def.name.toUpperCase(), VW / 2, 48, 14, '#fff'); }
+  if (b) { g.fillStyle = 'rgba(10,9,14,.8)'; g.fillRect(VW / 2 - 200, 62, 400, 12); g.fillStyle = '#d64545'; g.fillRect(VW / 2 - 198, 64, 396 * Math.max(0, b.hp) / b.max, 8); txt(b.def.name.toUpperCase() + (b.phaseName ? ' - ' + b.phaseName : ''), VW / 2, 48, 14, '#fff');
+    g.fillStyle = '#f2d27c'; for (const f of b.def.phaseMarks || []) g.fillRect(VW / 2 - 198 + 396 * f - 1, 62, 2, 12); }
+  for (const f of mods.hud) f(g);
   if (ui.banner) { g.globalAlpha = Math.min(1, ui.banner.t); txt(ui.banner.s, VW / 2, 112, 20, '#f2d27c'); g.globalAlpha = 1; }
   if (ui.lvlBanner) { g.globalAlpha = Math.min(1, ui.lvlBanner.t); box(VW / 2 - 180, 146, 360, 36, 'rgba(10,9,14,.82)', '#f2c94c'); txt(ui.lvlBanner.s, VW / 2, 164, 9, '#ffe08a'); g.globalAlpha = 1; }
 }
@@ -319,9 +334,10 @@ function drawPanel() {
   g.fillStyle = '#0b0a10'; g.fillRect(mx - 2, 6, mw + 4, mh + 4);
   if (R.mini) { g.imageSmoothingEnabled = false; g.drawImage(R.mini, mx, 8, mw, mh); g.imageSmoothingEnabled = true; }
   const sx = mw / (R.w * T), sy = mh / (R.h * T);
-  for (const id of npcsHere()) { const m = questMark(id); if (m) { const n = NPCS.get(id); g.fillStyle = m === '?' ? '#6fe07a' : '#f2c94c'; g.fillRect(mx + n.x * T * sx - 2, 8 + n.y * T * sy - 2, 5, 5); } }
+  for (const id of npcsHere()) { const m = questMark(id), np = ui.npcPos(id); if (m && np) { g.fillStyle = m === '?' ? '#6fe07a' : '#f2c94c'; g.fillRect(mx + np.x * sx - 2, 8 + np.y * sy - 2, 5, 5); } }
   const px = mx + P.x * sx, py = 8 + P.y * sy;
   g.save(); g.translate(px, py); g.rotate(-cam.yaw); g.fillStyle = 'rgba(255,255,255,.25)'; g.beginPath(); g.moveTo(0, 0); g.lineTo(-9, -16); g.lineTo(9, -16); g.closePath(); g.fill(); g.restore();
+  for (const f of mods.minimap) f(g, mx, 8, sx, sy);
   for (const r of net.remote.values()) { if (!r.here) continue; g.fillStyle = '#8fe3ff'; g.fillRect(mx + r.x * sx - 2.5, 8 + r.y * sy - 2.5, 5, 5); }
   g.fillStyle = '#fff'; g.fillRect(px - 2.5, py - 2.5, 5, 5);
   const step = tabStep();
@@ -415,7 +431,7 @@ ui.draw = function () {
     if (ui.win) drawWindow();
     if (ui.dlg) drawDialog();
     if (st === 'dead') drawDead();
-    else if (st === 'win') drawWin();
+    else if (st === 'win') (ui.winDraw || drawWin)(g);
   }
 };
 

@@ -11,3 +11,6 @@ defStyle({ id: 'staf', name: 'Staf', skill: 'magie', base: 6, cd: 0.60, tool: 's
 defTier(0, { name: 'Oefen', color: '#b08a5a', wep: 1, arm: 1, metal: [0x9a7a52, { metalness: 0.2, roughness: 0.7 }], orb: [0xff8a2a, { emissive: 0xff6a10, emissiveIntensity: 2.2 }] });
 defTier(1, { name: 'Brons', color: '#cd7f32', wep: 1.4, arm: 0.8, metal: [0xc0844a, { metalness: 0.85, roughness: 0.35 }], orb: [0xffc84a, { emissive: 0xffb020, emissiveIntensity: 2.4 }] });
 defTier(2, { name: 'IJzer', color: '#d9dee3', wep: 2, arm: 0.6, metal: [0xd4d9e0, { metalness: 0.9, roughness: 0.25 }], orb: [0x8be4ff, { emissive: 0x40c8ff, emissiveIntensity: 2.6 }] });
+defTier(3, { name: 'Staal', color: '#8fa3b8', wep: 2.6, arm: 0.5, req: 18, metal: [0x8fa3b8, { metalness: 0.9, roughness: 0.3 }], orb: [0xa8ffcf, { emissive: 0x40ff9a, emissiveIntensity: 2.6 }] });
+defTier(4, { name: 'Maanzilver', color: '#c9e4ff', wep: 3.3, arm: 0.42, req: 25, metal: [0xc9e4ff, { metalness: 0.95, roughness: 0.18 }], orb: [0xc9b8ff, { emissive: 0x9a7bff, emissiveIntensity: 2.8 }] });
+defTier(5, { name: 'Vonkstaal', color: '#ff8a3d', wep: 4.0, arm: 0.35, req: 31, metal: [0xff8a3d, { metalness: 0.8, roughness: 0.3, emissive: 0x7a2a00, emissiveIntensity: 0.6 }], orb: [0xffd08a, { emissive: 0xff8a3d, emissiveIntensity: 3 }] });

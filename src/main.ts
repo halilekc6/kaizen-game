@@ -8,7 +8,9 @@ import { CLASSES, WORLD } from './registry';
 import type { SaveState } from './types';
 import './data';
 import './ai';
+import './sys';
 import './render/models';
+import './sys/models';
 import './content';
 import { enterRegion, resetWorld } from './world';
 import { makePlayer, updPlay, respawn } from './entities';
@@ -64,7 +66,7 @@ function update(dt: number) {
     else if (pressed.Escape) setState('title');
   } else if (st === 'play') updPlay(dt);
   else if (st === 'dead') { game.deadT -= dt; if (game.deadT <= 0) respawn(); }
-  else if (st === 'win') { if (mouse.clicked || pressed.Enter || pressed.KeyE) { setState('play'); save(); } }
+  else if (st === 'win') { if (mouse.clicked || pressed.Enter || pressed.KeyE) { if (!(ui.winClick && ui.winClick())) { setState('play'); save(); } } }
   if (r3.ok && inGame()) net.tick(dt); else net.idle(dt);
   endInputFrame();
 }

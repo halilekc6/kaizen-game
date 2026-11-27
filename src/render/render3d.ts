@@ -10,6 +10,7 @@ import type { Region, View, MapObj, Enemy, Hex, MatOpts } from '../types';
 import { style, tier } from '../entities';
 import { net } from '../net/net';
 import { ui } from '../ui/ui';
+import { mods, firstNonNull } from '../sys/hooks';
 
 /** Renderer API (filled in below; models.ts adds the humanoid helpers). */
 export interface R3 {
@@ -26,6 +27,7 @@ export interface R3 {
   stats(): Record<string, number>;
   makeHuman(o: import('../types').HumanLook): View; animHuman(h: View, spd: number, dt: number): void;
   setGear(h: View, style: number, wep: number, arm: number, tool: string | null): void;
+  addObjView(o: MapObj): void; points: THREE.PointLight[]; lightMul?: number; scene3(): THREE.Scene; world3(): THREE.Group; relight(): void;
 }
 export const r3 = { ok: false } as R3;
 let fog: THREE.Fog, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, sun: THREE.DirectionalLight, hemi: THREE.HemisphereLight, world: THREE.Group = null as unknown as THREE.Group, shotGroup: THREE.Group, partGeo: THREE.BufferGeometry, slashMesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>, aimRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
@@ -87,6 +89,9 @@ r3.init = function () {
   const ag = new THREE.RingGeometry(0.32, 0.46, 28); ag.rotateX(-Math.PI / 2);
   aimRing = new THREE.Mesh(ag, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
   scene.add(aimRing);
+  // constant-count point light pool (r128 recompiles shaders when the light count changes): systems move/dim them
+  r3.points = [];
+  for (let i = 0; i < 6; i++) { const l = new THREE.PointLight(0xffc070, 0, 10, 2); l.position.set(0, -50, 0); scene.add(l); r3.points.push(l); }
   r3.ok = true;
   return true;
 };
@@ -188,6 +193,7 @@ function buildObjects(R: Region) {
     const v = md.build!(o, { X: (c + 0.5) * 2, Z: (r + 0.5) * 2, region: R });
     if (!v) continue;
     world.add(v.root);
+    Object.defineProperty(o, '_v', { value: v, writable: true, configurable: true, enumerable: false });
     if (md.update) objViews.push({ o, v, md });
   }
   for (const id in batches) { const root = MODELS[id].batch!(batches[id], R); if (root) world.add(root); }
@@ -218,8 +224,9 @@ function applyLight() {
   const day = tod === null ? 1 : clamp(0.5 + 0.5 * Math.cos((tod - 0.5) * TAU), 0, 1);
   const skyC = lin(sky).lerp(lin(A.nightSky || NIGHT_SKY), 1 - day);
   scene.background = skyC; fog.color.copy(skyC); fog.near = fg[0]; fog.far = fg[1];
-  hemi.color.copy(lin(hm[0])); hemi.groundColor.copy(lin(hm[1])); hemi.intensity = hm[2] * (0.3 + 0.7 * day);
-  sun.color.copy(lin(sn[0])); sun.intensity = sn[1] * (0.06 + 0.94 * day);
+  const lm = r3.lightMul === undefined ? 1 : r3.lightMul;
+  hemi.color.copy(lin(hm[0])); hemi.groundColor.copy(lin(hm[1])); hemi.intensity = hm[2] * (0.3 + 0.7 * day) * lm;
+  sun.color.copy(lin(sn[0])); sun.intensity = sn[1] * (0.06 + 0.94 * day) * lm;
   renderer.toneMappingExposure = A.exposure || 1.05;
 }
 /** Day/night hook: t in [0,1) (0 = midnight, 0.5 = noon) or null for the region's fixed ambience. */
@@ -262,7 +269,7 @@ r3.updateCamera = function (dt) {
     let yaw = cam.yaw, pitch = cam.pitch, d = cam.dist;
     const P = game.P;
     if (st === 'title' || !P) { cam.tx = ta[0] * T; cam.ty = ta[1] * T; yaw = game.time * 0.05; pitch = 0.55; d = 30; }
-    else { const f = Math.min(1, dt * 9); cam.tx += (P.x - cam.tx) * f; cam.ty += (P.y - cam.ty) * f; }
+    else { const f = Math.min(1, dt * 9), ct = firstNonNull(mods.camTarget) || P; cam.tx += (ct.x - cam.tx) * f; cam.ty += (ct.y - cam.ty) * f; }
     const X = cam.tx * SC, Z = cam.ty * SC, sh = game.fx.shake;
     let sx = 0, sy = 0; if (sh > 0) { sx = rnd(-1, 1) * sh * 0.012; sy = rnd(-1, 1) * sh * 0.012; }
     camera.position.set(X + Math.sin(yaw) * Math.cos(pitch) * d + sx, Math.sin(pitch) * d + 1.2 + sy, Z + Math.cos(yaw) * Math.cos(pitch) * d);
@@ -281,7 +288,7 @@ function syncWorld(dt: number) {
     for (let i = 0; i < wp.count; i++) { const x = b[i * 3], z = b[i * 3 + 2]; arr[i * 3 + 1] = b[i * 3 + 1] + Math.sin(x * 0.7 + tG * 1.3) * 0.05 + Math.cos(z * 0.55 + tG * 1.7) * 0.05; }
     wp.needsUpdate = true; w.mesh.geometry.computeVertexNormals();
   }
-  for (const ov of objViews) ov.md.update!(ov.v, ov.o, dt);
+  for (const ov of objViews) { ov.v.root.visible = !ov.o.hidden; if (!ov.o.hidden) ov.md.update!(ov.v, ov.o, dt); }
   const cls = st === 'class', hv = cls ? ui.hoverCard() : -1;
   classHeroes.forEach((h, i) => {
     h.root.visible = cls; if (!cls) return;
@@ -335,8 +342,8 @@ function syncWorld(dt: number) {
     else if (mv > 0.3) e.fa = angLerp(e.fa, Math.atan2(e.y - e.ly, e.x - e.lx), Math.min(1, dt * 6));
     e.lx = e.x; e.ly = e.y;
     md.root.position.set(e.x * SC, 0, e.y * SC); md.root.rotation.y = Math.PI / 2 - e.fa;
-    const fl = e.flash > 0 ? 0.9 : 0;
-    for (const m of md.mats) m.emissive.setRGB(fl, fl, fl);
+    const fl = e.flash > 0 ? 0.9 : 0, tn = e.tint as number[] | undefined;
+    for (const m of md.mats) { if (tn && !fl) m.emissive.setRGB(tn[0], tn[1], tn[2]); else m.emissive.setRGB(fl, fl, fl); }
     const mm = MODELS[e.def.model]; if (mm.update) mm.update(md, e, dt);
   }
   frameNo++;
@@ -365,10 +372,25 @@ function syncWorld(dt: number) {
   if (ap && aimRing.visible) { aimRing.position.set(ap.x * SC, 0.08, ap.y * SC); const s = 1 + 0.08 * Math.sin(tG * 6); aimRing.scale.set(s, 1, s); }
 }
 r3.render = function (dt) {
-  syncWorld(dt); r3.updateCamera(dt);
+  syncWorld(dt);
+  for (const f of mods.render) f(dt);
+  r3.updateCamera(dt);
   renderer.setViewport(0, 0, VPW, H);
   renderer.render(scene, camera);
 };
 r3.resize = function (f) { if (renderer) { renderer.setPixelRatio(Math.min(f, 2)); renderer.setSize(W, H, false); } };
 /** Debug/test stats. */
+/** Build and track a view for an object created after the region was built (dynamic NPCs, spawned chests). */
+r3.addObjView = function (o: MapObj) {
+  if (!r3.ok || !world) return;
+  const d = OBJECTS.get(o.k), md = d.model && MODELS[d.model]; if (!md || !md.build) return;
+  const v = md.build(o, { X: (o.c + 0.5) * 2, Z: (o.r + 0.5) * 2, region: game.R }); if (!v) return;
+  world.add(v.root); Object.defineProperty(o, '_v', { value: v, writable: true, configurable: true, enumerable: false });
+  if (md.update) objViews.push({ o, v, md });
+};
+/** Scene / current region group (systems add pooled meshes to scene, region-scoped meshes to world). */
+r3.scene3 = () => scene;
+r3.world3 = () => world;
+/** Re-apply ambience lighting (after changing r3.lightMul). */
+r3.relight = () => { if (r3.ok) applyLight(); };
 r3.stats = () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, calls: renderer.info.render.calls, worldChildren: world ? world.children.length : 0 });

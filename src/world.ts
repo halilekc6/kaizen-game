@@ -12,6 +12,7 @@ import { r3 } from './render/render3d';
 import { net } from './net/net';
 import { ui, log } from './ui/ui';
 import { save } from './save/save';
+import { mods } from './sys/hooks';
 
 const cache: Record<string, Region> = {};
 const truthy = (v: Dyn | undefined, o: MapObj, dflt: boolean) => v === undefined ? dflt : typeof v === 'function' ? !!v(o) : !!v;
@@ -57,6 +58,7 @@ function buildRuntime(id: string): Region {
   for (const n of NPCS.list()) if (n.region === id) api.put(n.x, n.y, 'npc', { id: n.id });
   R.portals = (def.portals || []).map(p => ({ ...p }));
   applyPersisted(R);
+  for (const f of mods.regionBuilt) f(R);
   R.mini = buildMinimap(R);
   return R;
 }
@@ -86,6 +88,7 @@ function applyPersisted(R: Region) {
 /** Copy persisted object fields of a region into the save state (S.rs[regionId]). */
 export function capture(R: Region) {
   const S = game.S; if (!S || !R) return;
+  for (const f of mods.regionCapture) f(R);
   const out: Record<string, Record<string, unknown>> = {};
   for (let r = 0; r < R.h; r++) for (let c = 0; c < R.w; c++) {
     const o = R.obj[r][c]; if (!o) continue;
@@ -119,9 +122,13 @@ export function resetWorld() { for (const k in cache) delete cache[k]; }
 // ---- queries on the current region ----
 export const objAt = (c: number, r: number): MapObj | null => { const R = game.R; return r >= 0 && c >= 0 && r < R.h && c < R.w ? R.obj[r][c] : null; };
 export const groundAt = (c: number, r: number): GroundDef | null => { const R = game.R; return r >= 0 && c >= 0 && r < R.h && c < R.w ? groundDef(R.ground[r][c]) : null; };
+let who = 'enemy';
+/** Who is moving for the mods.solid hooks ('player' | 'enemy' | other); set by moveEnt. */
+export const setMover = (w: string) => { who = w; };
 export function tileSolid(c: number, r: number, fly: boolean): boolean {
   const R = game.R;
   if (c < 0 || r < 0 || c >= R.w || r >= R.h) return true;
+  for (const f of mods.solid) { const v = f(c, r, fly, who); if (v !== null) return v; }
   if (groundDef(R.ground[r][c]).liquid) return !fly;
   const o = R.obj[r][c]; if (!o) return false;
   const d = OBJECTS.get(o.k);
@@ -139,8 +146,11 @@ export function hitsSolid(x: number, y: number, rad: number, fly: boolean): bool
   return false;
 }
 export function moveEnt(e: { x: number; y: number; r: number }, dx: number, dy: number, fly: boolean) {
+  const df = (e as { def?: { swims?: boolean } }).def;
+  who = e === game.P ? 'player' : df && df.swims ? 'swimmer' : 'enemy';
   if (!hitsSolid(e.x + dx, e.y, e.r, fly)) e.x += dx;
   if (!hitsSolid(e.x, e.y + dy, e.r, fly)) e.y += dy;
+  who = 'enemy';
 }
 export function zoneAt(x: number, y: number): string {
   const R = game.R, c = Math.floor(x / T), r = Math.floor(y / T), gd = groundAt(c, r);

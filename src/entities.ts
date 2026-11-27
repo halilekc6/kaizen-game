@@ -5,8 +5,8 @@ import { sfx } from './core/audio';
 import { key, pressed, mouse, cam } from './core/input';
 import { game, setState } from './state';
 import { CLASSES, STYLES, TIERS, ENEMIES, SHOTS, AI, ITEMS } from './registry';
-import type { Enemy, Spawn, StyleDef, ShotSpec, PShot, Player } from './types';
-import { moveEnt, shotBlocked, zoneAt, checkPortals, enterRegion } from './world';
+import type { Enemy, Spawn, StyleDef, ShotSpec, PShot, Player, MapObj } from './types';
+import { moveEnt, shotBlocked, zoneAt, checkPortals, enterRegion, objAt } from './world';
 import { lvl, addXP, findNear, interact, updAction, tickDepletion } from './skills';
 import { checkReach } from './quests';
 import { econ } from './econ/economy';
@@ -14,6 +14,7 @@ import { net } from './net/net';
 import { r3 } from './render/render3d';
 import { ui, log, closeWindow } from './ui/ui';
 import { save, autosave } from './save/save';
+import { mods, product, runSystems, firstNonNull } from './sys/hooks';
 
 let myHit: ({ t: number; st: number } | null)[] = []; // per enemy index: my last hit, for kill credit
 
@@ -69,6 +70,7 @@ export function nearestPlayer(x: number, y: number, arenaOf?: Enemy): { x: numbe
   const test = (p: { x: number; y: number }) => { if (arenaOf && !inArena(arenaOf, p)) return; const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; b = p; } };
   if (game.P && game.state === 'play') test(game.P);
   for (const r of net.remote.values()) if (r.ing && r.here && !r.dd) test(r);
+  if (!arenaOf) for (const f of mods.targets) for (const t of f()) test(t);
   return b;
 }
 export function reviveEnemy(e: Enemy) { e.dead = false; e.x = e.hx; e.y = e.hy; e.hp = e.max; e.mode = 'idle'; e.kx = e.ky = 0; e.charge = 0; e.wind = 0; e.cd = rnd(1.2, 2.4); }
@@ -76,8 +78,10 @@ export function reviveEnemy(e: Enemy) { e.dead = false; e.x = e.hx; e.y = e.hy; 
 /** Host-side enemy simulation: idle wander / aggro / chase (AI hook) / leash return / sidestep / knockback. */
 export function updEnemy(e: Enemy, dt: number) {
   if (e.dead) { e.resp -= dt; if (e.resp <= 0) { const n = nearestPlayer(e.hx, e.hy); if (!n || Math.hypot(n.x - e.hx, n.y - e.hy) > 420) reviveEnemy(e); } return; }
+  let skip = false; for (const f of mods.enemySkip) if (f(e, dt)) { skip = true; break; }
+  e.inert = skip; if (skip) return;
   const D = e.def, fly = !!D.fly;
-  const inA = e.arena ? nearestPlayer(e.x, e.y, e) : null, tg = inA || nearestPlayer(e.x, e.y) || game.P;
+  const inA = e.arena ? nearestPlayer(e.x, e.y, e) : null, tg = firstNonNull(mods.target, e) || inA || nearestPlayer(e.x, e.y) || game.P;
   const d = dist(e, tg);
   if (d > 1000 && e.mode === 'idle') return;
   e.t += dt; e.flash -= dt;
@@ -85,7 +89,8 @@ export function updEnemy(e: Enemy, dt: number) {
   const c = { dt, tg, d, a, def: D, vx: 0, vy: 0 };
   const ai = AI[D.ai];
   if (e.mode === 'idle') {
-    if (e.arena ? !!inA : d < D.aggro) e.mode = 'chase';
+    const ag = e.arena ? !!inA : firstNonNull(mods.aggro, e, d);
+    if (ag === null ? d < D.aggro * product(mods.aggroMul) : ag) e.mode = 'chase';
     else if (ai && ai.idle) ai.idle(e, c);
     else if (!e.arena) {
       e.wt -= dt;
@@ -103,6 +108,7 @@ export function updEnemy(e: Enemy, dt: number) {
     if (dh < 10 || e.rt > 7) { if (dh >= 10) { e.x = e.hx; e.y = e.hy; } e.mode = 'idle'; e.hp = e.max; }
     else { c.vx = (e.hx - e.x) / dh * D.speed * 1.4; c.vy = (e.hy - e.y) / dh * D.speed * 1.4; }
   }
+  if (mods.enemySpeed.length) { let m = 1; for (const f of mods.enemySpeed) m *= f(e); c.vx *= m; c.vy *= m; }
   if (!fly && e.sideT > 0) { e.sideT -= dt; const b = e.mode === 'return' ? Math.atan2(e.hy - e.y, e.hx - e.x) : a; c.vx = Math.cos(b + 1.57 * e.side) * D.speed; c.vy = Math.sin(b + 1.57 * e.side) * D.speed; }
   const ex = c.vx + e.kx, ey = c.vy + e.ky;
   const kd = Math.pow(0.0005, dt); e.kx *= kd; e.ky *= kd;
@@ -121,11 +127,15 @@ export function spawnEShot(kind: string, x: number, y: number, a: number, n: num
 }
 
 // ---------- combat ----------
-const rollP = (st: number) => { const s = style(st); return playerDamage(s.base, lvl(s.skill), tier(game.S.gear.wep).wep, rnd(0.7, 1.1)); };
+const rollP = (st: number) => { const s = style(st); return playerDamage(s.base, lvl(s.skill), tier(game.S.gear.wep).wep * product(mods.dmgOut), rnd(0.7, 1.1)); };
+/** Notify systems/objects that a player attack touched a map object. */
+export function hitObj(o: MapObj, how: string, x: number, y: number) { for (const f of mods.objHit) f(o, how, x, y); }
 export function damageEnemy(e: Enemy, d: number, ang: number, st: number) {
   const P = game.P;
   if (e.dead) return;
   if (e.arena && !inArena(e, P)) { floatText(e.x, e.y, 'immuun', '#a9a3c0', enemyTop(e)); return; }
+  const im = firstNonNull(mods.enemyImmune, e); if (im) { if (!((e.imT as number) > game.time)) { floatText(e.x, e.y, im, '#a9a3c0', enemyTop(e)); e.imT = game.time + 0.5; } return; }
+  for (const f of mods.enemyDmg) d = Math.max(1, Math.round(f(e, d)));
   myHit[e.i] = { t: game.time, st };
   e.flash = 0.12; P.combatT = 5;
   floatText(e.x + rnd(-8, 8), e.y, String(d), '#fff', enemyTop(e) + 0.2);
@@ -167,16 +177,20 @@ export function creditKill(e: Enemy) {
 }
 export const hitAge = (i: number) => { const h = myHit[i]; return h ? game.time - h.t : 1e9; };
 /** Raise a quest counter (e.g. 'get:hout', 'kill:slime', 'make:w1', 'use:sleutel@deur'). */
-export function count(k: string, n?: number) { const S = game.S; S.cnt[k] = (S.cnt[k] || 0) + (n || 1); }
+export function count(k: string, n?: number) { const S = game.S; S.cnt[k] = (S.cnt[k] || 0) + (n || 1); for (const f of mods.count) f(k, n || 1); }
 
 export function hurtPlayer(dmg: number, fx: number, fy: number): boolean {
   const P = game.P, S = game.S;
   if (P.inv > 0 || P.dashT > 0 || game.state !== 'play') return false;
+  for (const f of mods.dmgIn) dmg = f(dmg, { x: fx, y: fy });
+  if (dmg <= 0) { P.inv = 0.3; floatText(P.x, P.y, 'geblokt', '#8fe3ff', 2.2); return true; }
   dmg = armourDamage(dmg, tier(S.gear.arm).arm);
   P.hp -= dmg; P.inv = 0.7; P.combatT = 5; P.action = null; closeWindow(); game.fx.shake = 8;
   const a = Math.atan2(P.y - fy, P.x - fx); P.kx = Math.cos(a) * 240; P.ky = Math.sin(a) * 240;
   floatText(P.x, P.y, '-' + dmg, '#ff5a5a', 2.2); burst(P.x, P.y, '#e5484d', 8, 120, 1.2); sfx(160, 0.2, 'sawtooth', 0.07, -100);
   addXP('def', dmg * 2);
+  for (const f of mods.hurt) f(dmg);
+  if (P.hp <= 0 && mods.death.some(f => f())) return true;
   if (P.hp <= 0) {
     P.hp = 0; setState('dead'); game.deadT = 2.8; S.deaths++;
     const lost = Math.floor((S.gold || 0) * DEATH_GOLD_LOSS); if (lost > 0) { econ.spendGold(lost, 'death'); log('Ge verliest ' + lost + ' goud.'); }
@@ -212,6 +226,10 @@ function attack() {
       let df = Math.atan2(e.y - P.y, e.x - P.x) - a; df = Math.atan2(Math.sin(df), Math.cos(df));
       if (Math.abs(df) < arc || d < e.r + 10) damageEnemy(e, rollP(st), a, st);
     }
+    if (mods.objHit.length) { const pc = Math.floor(P.x / T), pr = Math.floor(P.y / T), n = Math.ceil(rg / T);
+      for (let r = pr - n; r <= pr + n; r++) for (let c = pc - n; c <= pc + n; c++) { const o = objAt(c, r); if (!o) continue;
+        const ox = (c + 0.5) * T, oy = (r + 0.5) * T, d = Math.hypot(ox - P.x, oy - P.y); if (d > rg + 24) continue;
+        let df = Math.atan2(oy - P.y, ox - P.x) - a; df = Math.atan2(Math.sin(df), Math.cos(df)); if (Math.abs(df) < arc || d < 30) hitObj(o, 'melee', ox, oy); } }
     for (const s of game.eshots) {
       if (dist(s, P) > rg + 4) continue;
       let df = Math.atan2(s.y - P.y, s.x - P.x) - a; df = Math.atan2(Math.sin(df), Math.cos(df));
@@ -244,6 +262,8 @@ export function eatBest() {
 export function updPlay(dt: number) {
   const S = game.S, P = game.P;
   S.time += dt; autosave(dt);
+  runSystems('always', dt);
+  if (game.state !== 'play') return;
   tickDepletion(dt);
   if (key('ArrowLeft')) cam.yaw += dt * 1.8;
   if (key('ArrowRight')) cam.yaw -= dt * 1.8;
@@ -262,6 +282,7 @@ export function updPlay(dt: number) {
   if (pressed.KeyF) eatBest();
   const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw), rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
   const wx = mx * rx - my * fx, wy = mx * rz - my * fz;
+  P.ix = wx; P.iy = wy;
   let atk = false;
   game.aimPt = null;
   if (!ui.win && mouse.inside && mouse.x < VW) {
@@ -278,7 +299,7 @@ export function updPlay(dt: number) {
     if (ml) { P.dx = wx; P.dy = wy; } else { P.dx = Math.cos(P.aim); P.dy = Math.sin(P.aim); }
     sfx(420, 0.1, 'triangle', 0.04, 300);
   }
-  const speed = cls().speed;
+  const speed = cls().speed * product(mods.speed);
   let vx: number, vy: number;
   if (P.dashT > 0) { P.dashT -= dt; vx = P.dx * speed * 3.4; vy = P.dy * speed * 3.4; game.parts.push({ x: P.x, y: P.y, h: rnd(0.4, 1.4), vx: 0, vy: 0, vh: 0.5, life: 0.25, max: 0.25, color: '#cfe8ff' }); }
   else { vx = wx * speed; vy = wy * speed; }
@@ -286,7 +307,7 @@ export function updPlay(dt: number) {
   const ox = P.x, oy = P.y;
   moveEnt(P, vx * dt, vy * dt, false);
   P.spd = dt > 0 ? Math.hypot(P.x - ox, P.y - oy) / dt : 0;
-  if (atk && P.cdT <= 0) attack();
+  if (atk && P.cdT <= 0) { const why = firstNonNull(mods.noAttack); if (why) { if (mouse.clicked) log(why); } else attack(); }
   const sl = game.fx.slash; if (sl) { sl.t -= dt; if (sl.t <= 0) game.fx.slash = null; }
   let tf = P.face;
   if (P.action || P.swing > -0.4 || mouse.down) tf = P.aim;
@@ -301,8 +322,10 @@ export function updPlay(dt: number) {
   checkReach();
   checkPortals();
   if (game.state !== 'play') return;
+  runSystems('update', dt);
+  if (game.state !== 'play') return;
   if (net.isHost) for (const e of game.enemies) updEnemy(e, dt);
-  for (const e of game.enemies) if (!e.dead && e.mode === 'chase' && dist(e, P) < e.r + P.r - 3) hurtPlayer(ri(e.def.dmg[0], e.def.dmg[1]), e.x, e.y);
+  for (const e of game.enemies) if (!e.dead && !e.inert && !e.noContact && e.mode === 'chase' && dist(e, P) < e.r + P.r - 3) hurtPlayer(ri(e.def.dmg[0], e.def.dmg[1]), e.x, e.y);
   if (game.state !== 'play') return;
   const act = !net.isHost ? [] : game.enemies.filter(e => !e.dead && !e.def.boss && Math.abs(e.x - P.x) < 700 && Math.abs(e.y - P.y) < 500);
   for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
@@ -317,6 +340,8 @@ function updShots(dt: number) {
   for (const s of game.shots) {
     s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
     const sh = style(s.st).shot!;
+    if (!s.vis && mods.objHit.length) { const tc = Math.floor(s.x / T), tr = Math.floor(s.y / T), tk = tc * 4096 + tr;
+      if ((s as { tk?: number }).tk !== tk) { (s as { tk?: number }).tk = tk; const o = objAt(tc, tr); if (o) hitObj(o, s.kind === 'fire' ? 'fire' : 'shot', s.x, s.y); } }
     if (shotBlocked(s.x, s.y)) { s.life = 0; burst(s.x, s.y, sh.hitColor || '#c9b58a', 6, 90, 1.1); continue; }
     if (sh.trail && Math.random() < 0.6) game.parts.push({ x: s.x, y: s.y, h: 1.1 + rnd(-0.1, 0.1), vx: rnd(-20, 20), vy: rnd(-20, 20), vh: rnd(0.3, 1.2), life: 0.3, max: 0.3, color: sh.trail });
     if (s.vis) continue;

@@ -92,9 +92,12 @@ defModel('npc', {
     h.root.position.set(at.X, 0, at.Z); return h;
   },
   update(h: View, o: MapObj, dt: number) {
-    r3.animHuman(h, 0, dt);
+    const ox = o.px === undefined ? (o.c + 0.5) * T : o.px, oy = o.py === undefined ? (o.r + 0.5) * T : o.py;
+    h.root.position.set(ox * SC, 0, oy * SC);
+    r3.animHuman(h, o.walk ? 70 : 0, dt);
     const P = game.P; let tgt = 0;
-    if (P && game.state !== 'class') { const dx = P.x - (o.c + 0.5) * T, dy = P.y - (o.r + 0.5) * T; if (Math.hypot(dx, dy) < 260) tgt = Math.PI / 2 - Math.atan2(dy, dx); }
+    if (o.walk) tgt = Math.PI / 2 - o.walk;
+    else if (P && game.state !== 'class') { const dx = P.x - ox, dy = P.y - oy; if (Math.hypot(dx, dy) < 260) tgt = Math.PI / 2 - Math.atan2(dy, dx); }
     h.root.rotation.y = angLerp(h.root.rotation.y, tgt, Math.min(1, dt * 5));
   }
 });
@@ -260,7 +263,7 @@ defModel('gate', {
     for (const y of [0.6, 1.6, 2.6]) M(G().box, iron, at.X, y, at.Z, 2, 0.12, 0.12, g);
     return { root: g };
   },
-  update(v: View, o: MapObj) { v.root.visible = !flag(o.flag); }
+  update(v: View, o: MapObj) { v.root.visible = !(o.flag ? flag(o.flag) : o._open); }
 });
 defModel('anvil', (o, at) => {
   const g = new THREE.Group(), GEO = G(); g.position.set(at.X, 0, at.Z);

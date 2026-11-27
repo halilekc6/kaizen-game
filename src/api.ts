@@ -13,3 +13,23 @@ export { econ, setEconomyService, sellPrice, BAG_SLOTS, type EconomyService } fr
 export { log, toast, openList, closeWindow, ui, type ListRow, type ListSpec } from './ui/ui';
 export { r3, setTimeOfDay, getTimeOfDay } from './render/render3d';
 export { save } from './save/save';
+// ---- engine systems (src/sys, see docs/ARCHITECTURE.md §14) ----
+export { defSystem, mods } from './sys/hooks';
+export { cond, defCondTerm } from './sys/cond';
+export { sys, addBuff, buffLeft } from './sys/state';
+export { onNet, netSend, coop } from './sys/sync';
+export { clock, PHASES, inWindow, defWeather, weather, onAtmosphere, atmosphere, shopOpen, sleepUntil } from './sys/clock';
+export { defSchedule, defBarks, npcPos } from './sys/schedule';
+export { sig, setSig, act, defAct, defRule, resetBlocks, snuff, objById, oid, roomOf } from './sys/dungeon';
+export { isLit, lights, makeNoise, maskNoise, addOil, LIGHT_PROVIDERS, LIGHT_BONUS } from './sys/light';
+export { tideLevel, setTide, isFlooded, nextLow, SWIM_MULT } from './sys/tide';
+export { thawedAt, thawBurst, inFreeze } from './sys/freeze';
+export { decal, inShape, setLines } from './sys/visual';
+export { defBoss, BOSSES } from './sys/boss';
+export { defSpell, cast, SPELLS, HOME } from './sys/spells';
+export { defUnlocks, hasUnlock, defRuneAltar, combatLevel } from './sys/skillsx';
+export { shopBuy, shopSell, shopPrice, bankAll, BANK } from './sys/shopui';
+export { defClue, addClue, defCollection, startEscort, stopEscort, defEnding, playEnding } from './sys/story';
+export { fireHook, HOOK } from './sys/hook';
+export { reflect, MIRROR } from './sys/beams';
+export { REVIVE } from './sys/revive';

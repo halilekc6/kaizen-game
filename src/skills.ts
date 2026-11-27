@@ -3,7 +3,7 @@ import { rnd, ri, T } from './core/util';
 import { emit } from './core/events';
 import { sfx } from './core/audio';
 import { game } from './state';
-import { SKILLS, RESOURCES, STATIONS, OBJECTS, hooks } from './registry';
+import { SKILLS, RESOURCES, STATIONS, OBJECTS, TIERS, hooks } from './registry';
 import type { MapObj, RecipeDef, Action, SfxArgs } from './types';
 import { cls, maxHP, floatText, burst, count } from './entities';
 import { econ } from './econ/economy';
@@ -16,6 +16,8 @@ for (let l = 2; l <= 99; l++) XPT[l] = XPT[l - 1] + Math.round(80 * Math.pow(1.1
 /** Level for a total xp amount (pure). */
 export function levelFor(xp: number): number { let l = 1; while (l < 99 && xp >= XPT[l + 1]) l++; return l; }
 export const lvl = (s: string) => levelFor(game.S.xp[s] || 0);
+/** Level that gates wearing gear of a slot: armour = Verdediging, weapons = best of Aanval/Boog/Magie. */
+export const gearReqLvl = (slot: string) => slot === 'arm' ? lvl('def') : Math.max(lvl('aanval'), lvl('boog'), lvl('magie'));
 
 export function addXP(sk: string, amt: number) {
   const S = game.S, P = game.P;
@@ -47,7 +49,7 @@ export function findNear() {
   let best: { o: MapObj; c: number; r: number } | null = null, bd = 72;
   for (let r = pr - 2; r <= pr + 2; r++) for (let c = pc - 2; c <= pc + 2; c++) {
     if (r < 0 || c < 0 || r >= R.h || c >= R.w) continue;
-    const o = R.obj[r][c]; if (!o) continue;
+    const o = R.obj[r][c]; if (!o || (o.hidden && !o.knock)) continue;
     const d = OBJECTS.get(o.k);
     if (!d.interact || (d.canTarget && !d.canTarget(o))) continue;
     const dd = Math.hypot((c + 0.5) * T - P.x, (r + 0.5) * T - P.y);
@@ -72,6 +74,7 @@ export function canCraft(rec: RecipeDef) {
   const S = game.S;
   if (lvl(rec.skill) < rec.req) return false;
   if (rec.gear && S.gear[rec.gear[0]] >= rec.gear[1]) return false;
+  if (rec.gear && gearReqLvl(rec.gear[0]) < (TIERS[rec.gear[1]] && TIERS[rec.gear[1]].req || 1)) return false;
   for (const it in rec.in) if ((S.inv[it] || 0) < rec.in[it]) return false;
   return true;
 }
@@ -79,6 +82,8 @@ export function startCraft(rec: RecipeDef) {
   const S = game.S;
   if (rec.gear && S.gear[rec.gear[0]] >= rec.gear[1]) { log('Dat hebt ge al.'); return; }
   if (lvl(rec.skill) < rec.req) { log('Ge hebt ' + SKILLS.get(rec.skill).name + ' ' + rec.req + ' nodig.'); sfx(120, 0.1, 'square', 0.03); return; }
+  const tq = rec.gear && TIERS[rec.gear[1]] && TIERS[rec.gear[1]].req || 1;
+  if (rec.gear && gearReqLvl(rec.gear[0]) < tq) { log('Om dit te dragen hebt ge ' + (rec.gear[0] === 'arm' ? 'Verdediging' : 'Aanval, Boog of Magie') + ' ' + tq + ' nodig.'); sfx(120, 0.1, 'square', 0.03); return; }
   if (!canCraft(rec)) { log('Ge hebt niet genoeg materiaal.'); sfx(120, 0.1, 'square', 0.03); return; }
   game.P.action = { kind: 'craft', rec, t: 0, dur: 1.3 };
 }
